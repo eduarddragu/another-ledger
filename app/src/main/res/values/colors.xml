@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="window_background">#FFFAF8F5</color>
+    <!-- Day/night brand tokens for the home screen widget (matching theme/Color.kt). -->
+    <color name="widget_bg">#FFFAF8F5</color>
+    <color name="widget_surface">#FFF0EBE3</color>
+    <color name="widget_text">#FF1A1714</color>
+    <color name="widget_muted">#FF5A4E42</color>
+    <color name="widget_accent">#FFB04619</color>
+    <color name="widget_on_accent">#FFFAF8F5</color>
+    <color name="widget_accent_container">#FFF7E5DC</color>
+    <color name="widget_hairline">#FFE2DBD2</color>
+</resources>

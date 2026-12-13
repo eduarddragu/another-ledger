@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ledger.json holds hand-entered history that no export can rebuild, so it goes to the Google account backup
+     (end-to-end encrypted with the screen lock) and moves with a device transfer, as the habit tracker's database. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="ledger.json" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="ledger.json" />
+    </device-transfer>
+</data-extraction-rules>
