@@ -22,25 +22,22 @@ data class MonthPoint(
   val paid: Boolean,
 )
 
-/**
- * Everything Home needs, worked out in a single pass over the ledger for [month] and [today].
- * Keeps Home fast and avoids repeated full scans of entries and trades during composition.
- */
+/** Everything Home and the widget show for [month] on [today], put together from Summary.kt and Overview.kt. */
 data class DashboardSnapshot(
   val month: YearMonth,
   val today: LocalDate,
   val isCurrentMonth: Boolean,
   val summary: MonthSummary,
   val paid: Boolean,
-  val saved: Long,
   val savingsRate: Int?,
   val left: Long,
-  val versusLastMonth: Long,
+  /** Against the month before up to [comparedUntil], or null when the imports haven't reached this month. */
+  val versusLastMonth: Long?,
+  val comparedUntil: LocalDate?,
   val trend: List<MonthPoint>,
   val upcomingEntries: List<Entry>,
   val recentEntries: List<Entry>,
   val toReviewCount: Int,
-  val holdings: List<Holding>,
   val slices: List<Slice>,
   val cost: Long,
   val invested: Long,
@@ -48,10 +45,10 @@ data class DashboardSnapshot(
   val oldestPriceAt: Long?,
   val missingPriceNames: List<String>,
   val targetsSum: Double?,
-  val mostOff: Slice?,
   val pots: List<PotSnapshot>,
   val potsTotal: Long,
   val worth: Long,
+  val importedUpTo: LocalDate?,
   val emergencyMonths: Double?,
   val pace: Long?,
   val monthsToGoal: Int?,
@@ -59,187 +56,55 @@ data class DashboardSnapshot(
 )
 
 fun Ledger.dashboard(month: YearMonth, today: LocalDate = LocalDate.now()): DashboardSnapshot {
-  val entriesByMonth = entries.groupBy { YearMonth.parse(it.date.substring(0, 7)) }
-  val tradesByMonth = trades.groupBy { YearMonth.parse(it.date.substring(0, 7)) }
-
-  fun monthEntries(m: YearMonth): List<Entry> {
-    val direct = entriesByMonth[m].orEmpty()
-    val recurring = rules.filter { it.runsIn(m) }.map { it.occurrence(m) }
-    return (direct + recurring).sortedWith(compareByDescending<Entry> { it.date }.thenBy { it.label })
-  }
-
-  fun monthSpent(m: YearMonth, until: LocalDate = m.atEndOfMonth()): Long =
-    -monthEntries(m).filter { it.category.spending && it.day <= until }.sumOf { it.cents }.coerceAtMost(0)
-
-  fun monthSummary(m: YearMonth): MonthSummary {
-    val all = monthEntries(m)
-    val until = minOf(m.atEndOfMonth(), today)
-    val byCat =
-      all
-        .filter { it.category.spending && it.day <= until }
-        .groupBy { it.category }
-        .mapValues { (_, list) -> -list.sumOf { it.cents } }
-        .filterValues { it > 0 }
-        .toList()
-        .sortedByDescending { it.second }
-    val spent = -all.filter { it.category.spending && it.day <= until }.sumOf { it.cents }.coerceAtMost(0)
-    val upcoming = -all.filter { it.category.spending && it.day > until }.sumOf { it.cents }.coerceAtMost(0)
-    val income = all.filter { it.category == Category.INCOME }.sumOf { it.cents }.coerceAtLeast(0)
-    val invested =
-      tradesByMonth[m].orEmpty().sumOf {
-        when (it.kind) {
-          TradeKind.SELL -> -it.cents
-          TradeKind.BUY -> it.cents
-          TradeKind.REWARD -> 0L
-        }
-      }
-    return MonthSummary(m, spent, upcoming, income, invested, byCat, all, all.count { it.review })
-  }
-
-  fun isPaid(all: List<Entry>): Boolean = all.any { it.category == Category.INCOME && it.source == Source.MANUAL && it.cents > 0 }
-
-  val currentSummary = monthSummary(month)
+  // Pace, streak and coverage look back from the real current month, not from a browsed one.
+  val anchor = YearMonth.from(today)
+  val current = summary(month, today)
   val until = minOf(month.atEndOfMonth(), today)
-  val paid = isPaid(currentSummary.entries)
-  val saved = currentSummary.income - currentSummary.spent - currentSummary.upcoming
-  val savingsRate = if (!paid || currentSummary.income <= 0) null else Math.round(saved * 100.0 / currentSummary.income).toInt()
-  val left = currentSummary.income - currentSummary.spent - currentSummary.upcoming - currentSummary.invested
-
-  val previousMonth = month.minusMonths(1)
-  val isCurrentMonth = YearMonth.from(today) == month
-  val versusLastMonth =
-    if (isCurrentMonth) currentSummary.spent - monthSpent(previousMonth, previousMonth.atDay(today.dayOfMonth.coerceAtMost(previousMonth.lengthOfMonth())))
-    else currentSummary.spent - monthSpent(previousMonth)
-
-  val upcomingEntries = currentSummary.entries.filter { it.category.spending && it.day > until }.sortedWith(compareBy<Entry> { it.date }.thenBy { it.label })
-  val recentEntries = currentSummary.entries.filter { it.day <= until }
-
-  // Investments computed once.
-  val holdings = holdings()
-  val values = holdings.map { value(it) ?: it.cents }
-  val invested = values.sum()
-  val cost = holdings.sumOf { it.cents }
-  val totalForShare = invested.coerceAtLeast(1)
-  val slices =
-    holdings
-      .mapIndexed { i, h ->
-        val target = targets[h.isin]?.let { it / 100.0 }
-        Slice(h, values[i], values[i].toDouble() / totalForShare, target, target?.let { values[i] - Math.round(totalForShare * it) })
-      }
-      .sortedByDescending { it.value }
-  val anyPriced = holdings.any { prices[it.isin] != null }
-  val oldestPriceAt = holdings.mapNotNull { prices[it.isin]?.at }.minOrNull()
-  val missingPriceNames = holdings.filter { prices[it.isin] == null }.map { it.name }
-  val targeted = slices.filter { it.target != null }
-  val targetsSum = if (targeted.isEmpty()) null else targeted.sumOf { it.target!! * 100.0 }
-  val mostOff = slices.mostOff()
-
-  // Pots computed once, including change against previous recorded snapshot per account when history exists.
-  val pots =
-    Pot.entries.map { pot ->
-      val byAccount = balances.filter { it.pot == pot }.groupBy { it.account }
-      val accounts =
-        byAccount.values
-          .map { list -> list.maxWith(compareBy<Balance> { it.date }.thenBy { it.id }) }
-          .sortedBy { it.account }
-      val hasHistory = byAccount.values.any { it.size >= 2 }
-      val delta =
-        if (!hasHistory) null
-        else {
-          val prevTotal =
-            byAccount.values.sumOf { list ->
-              val ordered = list.sortedWith(compareByDescending<Balance> { it.date }.thenByDescending { it.id })
-              if (ordered.size >= 2) ordered[1].cents else ordered[0].cents
-            }
-          accounts.sumOf { it.cents } - prevTotal
-        }
-      PotSnapshot(pot, accounts, accounts.sumOf { it.cents }, accounts.maxOfOrNull { it.date }, delta)
-    }
-  val potsTotal = pots.sumOf { it.total }
-  val worth = invested + potsTotal
-
-  // Past-month derived metrics anchored to the real current month (not a browsed past month) and bounded by earliest real activity.
-  val anchorMonth = YearMonth.from(today)
-  val earliest = earliestTrackedMonth()
-  val past12 = if (earliest == null) emptyList() else (1..12L).map { anchorMonth.minusMonths(it) }.filter { it >= earliest }
-  val pastSummaries = past12.associateWith { monthSummary(it) }
-
-  val spentHistory = past12.map { pastSummaries.getValue(it).spent }.filter { it > 0 }.take(3)
-  val avgSpent = if (spentHistory.isEmpty()) null else spentHistory.sum() / spentHistory.size
-  val emergencyTotal = pots.first { it.pot == Pot.EMERGENCY }.total
-  val emergencyMonths = if (emergencyTotal == 0L || avgSpent == null) null else Math.round(emergencyTotal * 10.0 / avgSpent) / 10.0
-
-  val pastPaid = past12.filter { isPaid(pastSummaries.getValue(it).entries) }.take(3)
-  val paceValues =
-    if (pastPaid.isNotEmpty()) pastPaid.map { val s = pastSummaries.getValue(it); s.income - s.spent - s.upcoming }
-    else past12.map { pastSummaries.getValue(it).invested }.filter { it != 0L }.take(3)
-  val pace = if (paceValues.isEmpty()) null else (paceValues.sum() / paceValues.size).takeIf { it > 0 }
-
-  val monthsToGoal =
-    goal?.let { g ->
-      val missing = g.cents - worth
-      when {
-        missing <= 0 -> 0
-        pace == null -> null
-        else -> ((missing + pace - 1) / pace).toInt()
-      }
-    }
-
-  val savingStreak =
-    if (earliest == null) 0
-    else
-      generateSequence(anchorMonth.minusMonths(1)) { it.minusMonths(1) }
-        .take(120)
-        .takeWhile { m ->
-          if (m < earliest) return@takeWhile false
-          val s = pastSummaries[m] ?: monthSummary(m)
-          isPaid(s.entries) && (s.income - s.spent - s.upcoming) > 0
-        }
-        .count()
-
-  // Six-month trend ending at [month] (oldest to newest), reusing cached pastSummaries.
-  val trend =
-    (5L downTo 0L).map { back ->
-      val m = month.minusMonths(back)
-      val s = if (back == 0L) currentSummary else pastSummaries[m] ?: monthSummary(m)
-      val mPaid = isPaid(s.entries)
-      MonthPoint(m, s.spent, s.income - s.spent - s.upcoming, s.income, mPaid)
-    }
-
-  // Count all unreviewed entries across the ledger so multi-month CSV imports never hide older rows.
-  val allToReview = entries.count { it.review }
-
+  val slices = allocation()
+  val missingPrice = slices.filter { prices[it.holding.isin] == null }
+  val targeted = slices.mapNotNull { it.target }
+  val pots = Pot.entries.map(::potSnapshot)
   return DashboardSnapshot(
     month = month,
     today = today,
-    isCurrentMonth = isCurrentMonth,
-    summary = currentSummary,
-    paid = paid,
-    saved = saved,
-    savingsRate = savingsRate,
-    left = left,
-    versusLastMonth = versusLastMonth,
-    trend = trend,
-    upcomingEntries = upcomingEntries,
-    recentEntries = recentEntries,
-    toReviewCount = allToReview,
-    holdings = holdings,
+    isCurrentMonth = anchor == month,
+    summary = current,
+    paid = current.paid,
+    savingsRate = current.savingsRate,
+    left = current.saved - current.invested,
+    versusLastMonth = versusLastMonth(month, today),
+    comparedUntil = comparableUntil(month, today),
+    trend = trend(month, today = today),
+    upcomingEntries = current.entries.filter { it.category.spending && it.day > until }.sortedWith(compareBy<Entry> { it.date }.thenBy { it.label }),
+    recentEntries = current.entries.filter { it.day <= until },
+    // Across the whole ledger, so an import over several months never hides older rows.
+    toReviewCount = entries.count { it.review },
     slices = slices,
-    cost = cost,
-    invested = invested,
-    anyPriced = anyPriced,
-    oldestPriceAt = oldestPriceAt,
-    missingPriceNames = missingPriceNames,
-    targetsSum = targetsSum,
-    mostOff = mostOff,
+    cost = slices.sumOf { it.holding.cents },
+    invested = slices.sumOf { it.value },
+    anyPriced = missingPrice.size < slices.size,
+    oldestPriceAt = slices.mapNotNull { prices[it.holding.isin]?.at }.minOrNull(),
+    missingPriceNames = missingPrice.map { it.holding.name },
+    targetsSum = if (targeted.isEmpty()) null else targeted.sumOf { it * 100.0 },
     pots = pots,
-    potsTotal = potsTotal,
-    worth = worth,
-    emergencyMonths = emergencyMonths,
-    pace = pace,
-    monthsToGoal = monthsToGoal,
-    savingStreak = savingStreak,
+    potsTotal = pots.sumOf { it.total },
+    worth = worth(),
+    importedUpTo = importedUpTo(),
+    emergencyMonths = emergencyMonths(anchor),
+    pace = pace(anchor),
+    monthsToGoal = monthsToGoal(anchor),
+    savingStreak = savingStreak(anchor),
   )
+}
+
+/** [pot] today, and how it moved since each account's previous value (null until one has two). */
+private fun Ledger.potSnapshot(pot: Pot): PotSnapshot {
+  val accounts = latest(pot)
+  val latestIds = accounts.mapTo(HashSet()) { it.id }
+  // The same question again without the latest values: an account with only one has no move of its own.
+  val before = copy(balances = balances.filterNot { it.id in latestIds }).latest(pot).associateBy { it.account }
+  val delta = if (before.isEmpty()) null else accounts.sumOf { a -> a.cents - (before[a.account] ?: a).cents }
+  return PotSnapshot(pot, accounts, accounts.sumOf { it.cents }, accounts.maxOfOrNull { it.date }, delta)
 }
 
 /** True when allocation targets are set and do not add up to 100%. */
@@ -251,6 +116,5 @@ fun Ledger.trend(month: YearMonth, count: Int = 6, today: LocalDate = LocalDate.
   ((count - 1).toLong() downTo 0L).map { back ->
     val m = month.minusMonths(back)
     val s = summary(m, today)
-    val mPaid = s.entries.any { it.category == Category.INCOME && it.source == Source.MANUAL && it.cents > 0 }
-    MonthPoint(m, s.spent, s.income - s.spent - s.upcoming, s.income, mPaid)
+    MonthPoint(m, s.spent, s.saved, s.income, s.paid)
   }

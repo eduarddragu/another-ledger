@@ -49,6 +49,7 @@ object TradeRepublic {
           if (kind == null || shares == 0.0 || (kind != TradeKind.REWARD && cents == 0L)) skipped++
           else trades += Trade(id, date.toString(), kind, row.col("symbol"), row.col("name"), shares, cents, kotlin.math.abs(cents(row.col("fee")) ?: 0))
         }
+        else -> skipped++ // a kind of row this app doesn't read (a corporate action): said in the import message, not swallowed
       }
     }
     return TrExport(entries, trades, skipped)

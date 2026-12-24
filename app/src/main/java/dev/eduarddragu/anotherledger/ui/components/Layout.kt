@@ -3,9 +3,6 @@ package dev.eduarddragu.anotherledger.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -47,12 +44,10 @@ fun Modifier.gutter(): Modifier = padding(horizontal = Gutter)
  * stays readable as content moves under it), optional snackbar host, then a bar of actions pinned at
  * the bottom, above the gesture bar and the keyboard.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Screen(
   bottomBar: @Composable RowScope.() -> Unit,
   state: LazyListState = rememberLazyListState(),
-  barWithKeyboard: Boolean = true,
   snackbarHostState: SnackbarHostState? = null,
   content: LazyListScope.() -> Unit,
 ) {
@@ -84,18 +79,11 @@ fun Screen(
         }
       }
     }
-    // Without the bar while typing ([barWithKeyboard] false): on Home it would sit on the keyboard and
-    // cover the card being written in. Editors keep it, Save is there.
-    if (barWithKeyboard || !WindowInsets.isImeVisible) {
-      Row(
-        // Without the keyboard's padding on Home: for the frame before the bar goes, it would ride up over the card.
-        Modifier.fillMaxWidth().navigationBarsPadding().then(if (barWithKeyboard) Modifier.imePadding() else Modifier).gutter().padding(vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        content = bottomBar,
-      )
-    } else {
-      Spacer(Modifier.imePadding())
-    }
+    Row(
+      Modifier.fillMaxWidth().navigationBarsPadding().imePadding().gutter().padding(vertical = 12.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      content = bottomBar,
+    )
   }
 }

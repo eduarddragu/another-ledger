@@ -39,6 +39,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -46,13 +48,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.eduarddragu.anotherledger.R
 import dev.eduarddragu.anotherledger.data.Importer
 import dev.eduarddragu.anotherledger.data.PriceSyncState
 import dev.eduarddragu.anotherledger.data.Prices
+import dev.eduarddragu.anotherledger.data.Store
 import dev.eduarddragu.anotherledger.domain.Copy
 import dev.eduarddragu.anotherledger.domain.DashboardSnapshot
 import dev.eduarddragu.anotherledger.domain.Ledger
@@ -100,6 +101,7 @@ import kotlinx.coroutines.launch
 fun HomeScreen(
   ledger: Ledger,
   month: YearMonth,
+  today: LocalDate,
   discreet: Boolean,
   onToggleDiscreet: () -> Unit,
   onMonth: (YearMonth) -> Unit,
@@ -113,16 +115,6 @@ fun HomeScreen(
   onBackup: () -> Unit,
   onAdd: () -> Unit,
 ) {
-  var today by remember { mutableStateOf(LocalDate.now()) }
-  // Refresh date on resume so Home never stays stuck on yesterday across midnight or month rollover.
-  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-    val now = LocalDate.now()
-    if (now != today) {
-      val prevCurrent = YearMonth.from(today)
-      today = now
-      if (month == prevCurrent) onMonth(YearMonth.from(now))
-    }
-  }
   val currentMonth = YearMonth.from(today)
   val snackbar = remember { SnackbarHostState() }
   val import = rememberImport()
@@ -169,6 +161,21 @@ fun HomeScreen(
           onGoal = onGoal,
           modifier = Modifier.rise(arrival[1], 16.dp).padding(bottom = 12.dp),
         )
+      }
+    }
+
+    if (Store.lost()) {
+      item(key = "lost") {
+        PressCard(onClick = onBackup, onClickLabel = "Open import and backup", warmth = { 0.45f }, modifier = Modifier.rise(arrival[1], 16.dp).padding(bottom = 12.dp)) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            LineIcon(R.drawable.ic_alert, size = 18.dp)
+            Column(Modifier.weight(1f)) {
+              Text("Your data couldn't be read", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
+              Text("Restore a backup. The file was kept.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Chevron(size = 16.dp, tint = MaterialTheme.colorScheme.primary)
+          }
+        }
       }
     }
 
@@ -228,7 +235,7 @@ fun HomeScreen(
           Modifier.touchTarget(Modifier.clickable(role = Role.Button, onClickLabel = "Open import and backup", onClick = onBackup))
             .padding(vertical = 6.dp)
         ) {
-          CardLabel(lead = listOf("IMPORT & BACKUP"), state = "CSV · JSON")
+          CardLabel(lead = listOf("IMPORT & BACKUP"), state = snap.importedUpTo?.let { "UP TO ${shortDate(it.toString()).uppercase()}" } ?: "CSV · JSON")
         }
       }
     }
@@ -282,6 +289,7 @@ private fun HeroHeader(
       ) {
         LineIcon(
           icon = if (discreet) R.drawable.ic_eye_off else R.drawable.ic_eye,
+          modifier = Modifier.semantics { contentDescription = if (discreet) "Show amounts" else "Hide amounts" },
           size = 19.dp,
           tint = if (discreet) colors.primary else colors.onSurfaceVariant,
         )
@@ -526,8 +534,10 @@ private fun MonthCard(
           Text("SPENT", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, modifier = Modifier.alignByBaseline().padding(start = 8.dp))
         }
       }
-      if (s.spent > 0) {
-        val prevLabel = shortMonthName(snap.month.minusMonths(1))
+      if (s.spent > 0 && snap.versusLastMonth != null && snap.comparedUntil != null) {
+        // The days are named when the imports stop short of today: "vs 1–12 Nov".
+        val short = snap.comparedUntil < minOf(snap.month.atEndOfMonth(), snap.today)
+        val prevLabel = (if (short) "1–${snap.comparedUntil.dayOfMonth} " else "") + shortMonthName(snap.month.minusMonths(1))
         val deltaText =
           when {
             snap.versusLastMonth == 0L -> "Same vs $prevLabel"
@@ -774,6 +784,7 @@ private fun InvestmentsCard(
       val status =
         when {
           sync.updating -> "Updating prices..."
+          sync.failed -> "Couldn't update" + (snap.oldestPriceAt?.let { " · ${formatPriceTime(it)}" } ?: "")
           snap.oldestPriceAt != null -> "Prices · ${formatPriceTime(snap.oldestPriceAt)}"
           else -> "At cost · no prices yet"
         }
@@ -885,7 +896,7 @@ private fun PotsCard(
               potSnap.accounts.size == 1 -> "${potSnap.accounts.first().account} · updated ${shortDate(potSnap.lastUpdated!!)}$deltaSuffix"
               else -> "${potSnap.accounts.size} accounts · updated ${shortDate(potSnap.lastUpdated!!)}$deltaSuffix"
             }
-          Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
           if (potSnap.pot == Pot.EMERGENCY && snap.emergencyMonths != null) {
             Text(
               figureLine("Covers ", Money.months(snap.emergencyMonths), " of spending."),

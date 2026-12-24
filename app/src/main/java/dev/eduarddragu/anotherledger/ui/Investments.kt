@@ -91,6 +91,7 @@ fun InvestmentsScreen(ledger: Ledger) {
       Text(
         when {
           sync.updating -> "Updating prices..."
+          sync.failed -> "Couldn't update" + (oldest?.let { " · ${formatPriceTime(it)}" } ?: "")
           oldest != null -> "Prices · ${formatPriceTime(oldest)}"
           else -> "No prices yet"
         },
@@ -207,12 +208,14 @@ fun allocationColors() =
 
 /** "NASDAQ100 is 6 points over: about €150 to take out." */
 @Composable
-fun offLine(s: Slice) =
-  figureLine(
+fun offLine(s: Slice): AnnotatedString {
+  val points = s.points!!.absoluteValue.roundToInt()
+  return figureLine(
     s.holding.name + " is ",
-    "${s.points!!.absoluteValue.roundToInt()} points " + if (s.points!! > 0) "over" else "under",
+    (if (points == 1) "1 point " else "$points points ") + if (s.points!! > 0) "over" else "under",
     ": about ${moneyText(s.gap!!.absoluteValue, whole = true)} to " + (if (s.points!! > 0) "take out." else "put in."),
   )
+}
 
 @Composable
 private fun Position(s: Slice, priced: Boolean, modifier: Modifier, onClick: () -> Unit) {
@@ -291,7 +294,7 @@ fun PositionDialog(ledger: Ledger, s: Slice, onDone: (Boolean) -> Unit) {
       Column {
         Text("The share of your investments you want it to be. Leave empty for none.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Field(target, { target = it.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(5) }, "Target", Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, isError = !valid, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), suffix = { Text("%") })
-        Field(symbol, { symbol = it.trim().uppercase() }, "Yahoo symbol (empty to auto-detect)", Modifier.fillMaxWidth().padding(top = 16.dp), singleLine = true)
+        Field(symbol, { symbol = it.trim().uppercase() }, "Yahoo symbol", Modifier.fillMaxWidth().padding(top = 16.dp), singleLine = true, supportingText = { Text("Leave empty to find it by itself.") })
       }
     },
     confirmButton = {

@@ -3,6 +3,7 @@ package dev.eduarddragu.anotherledger.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -11,8 +12,11 @@ import dev.eduarddragu.anotherledger.domain.Ledger
 import dev.eduarddragu.anotherledger.domain.Money
 import dev.eduarddragu.anotherledger.domain.Pot
 import dev.eduarddragu.anotherledger.domain.emergencyMonths
+import dev.eduarddragu.anotherledger.theme.NumeralsLarge
 import dev.eduarddragu.anotherledger.ui.components.Screen
 import dev.eduarddragu.anotherledger.ui.components.ScreenTitle
+import dev.eduarddragu.anotherledger.ui.components.SectionLabel
+import dev.eduarddragu.anotherledger.ui.components.opticalStart
 import dev.eduarddragu.anotherledger.ui.components.rememberArrival
 import dev.eduarddragu.anotherledger.ui.components.rise
 import java.time.YearMonth
@@ -28,11 +32,14 @@ fun PotsScreen(ledger: Ledger, onBalance: (Pot) -> Unit) {
 
   Screen(bottomBar = {}) {
     item(key = "title") {
-      ScreenTitle(
-        "Pots",
-        if (total == 0L) "Nothing in yet." else moneyText(total, whole = true) + ".",
-        Modifier.padding(bottom = 24.dp).rise(arrival[0], 16.dp),
-      )
+      val top = Modifier.padding(bottom = 24.dp).rise(arrival[0], 16.dp)
+      if (total == 0L) ScreenTitle("Pots", "Nothing in yet.", top)
+      else
+        Column(top) {
+          val text = moneyText(total, whole = true)
+          SectionLabel("Pots", Modifier.padding(bottom = 8.dp))
+          Text(text, style = NumeralsLarge, modifier = Modifier.opticalStart(text, NumeralsLarge))
+        }
     }
     item(key = "cards") {
       Column(Modifier.rise(arrival[1], 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -44,7 +51,6 @@ fun PotsScreen(ledger: Ledger, onBalance: (Pot) -> Unit) {
             caption = if (pot == Pot.EMERGENCY) covers?.let { figureLine("Covers ", Money.months(it), " of spending.") } else null,
             onClick = { onBalance(pot) },
             lead = latest.takeIf { it.isNotEmpty() }?.let { moneyText(it.sumOf { b -> b.cents }, whole = true) },
-            leadAccent = true,
           )
         }
       }

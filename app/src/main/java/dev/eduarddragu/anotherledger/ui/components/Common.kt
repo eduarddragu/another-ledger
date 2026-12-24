@@ -3,7 +3,6 @@ package dev.eduarddragu.anotherledger.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -29,14 +28,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
-import dev.eduarddragu.anotherledger.theme.Motion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -81,9 +74,7 @@ fun Field(
   label: String,
   modifier: Modifier = Modifier,
   keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-  keyboardActions: KeyboardActions = KeyboardActions.Default,
   singleLine: Boolean = false,
-  minLines: Int = 1,
   isError: Boolean = false,
   suffix: (@Composable () -> Unit)? = null,
   supportingText: (@Composable () -> Unit)? = null,
@@ -97,9 +88,7 @@ fun Field(
     supportingText = supportingText,
     isError = isError,
     keyboardOptions = keyboardOptions,
-    keyboardActions = keyboardActions,
     singleLine = singleLine,
-    minLines = minLines,
     shape = MaterialTheme.shapes.medium,
   )
 
@@ -272,25 +261,6 @@ fun CardLabel(modifier: Modifier = Modifier, lead: List<String> = emptyList(), s
   )
 }
 
-
-/** "01 ..." rows (how it works), arriving one at a time from [startDelay]. */
-@Composable
-fun NumberedSteps(items: List<String>, startDelay: Long) {
-  val arrival = rememberArrival(items.size, delayOf = { startDelay + Motion.STAGGER * it.toLong() }, durationOf = { Motion.ENTRANCE })
-  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    items.forEachIndexed { index, item ->
-      Row(Modifier.rise(arrival[index], 8.dp)) {
-        Text("%02d".format(index + 1), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.width(32.dp).padding(top = 3.dp))
-        Text(item, style = MaterialTheme.typography.bodyLarge)
-      }
-    }
-  }
-}
-
-/** The serif italic line under a title (Home's "Car tax, in 3 days."), as the habit tracker's. */
-@Composable
-fun lineStyle(): TextStyle = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp, fontStyle = FontStyle.Italic, fontWeight = FontWeight.Medium)
-
 /** A line icon (res/drawable/ic_*.xml, 24dp, 1.75 stroke). */
 @Composable
 fun LineIcon(@DrawableRes icon: Int, modifier: Modifier = Modifier, size: Dp = 22.dp, tint: Color = MaterialTheme.colorScheme.primary) =
@@ -307,12 +277,11 @@ fun Hairline(modifier: Modifier = Modifier) =
   HorizontalDivider(modifier = modifier, thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
 /**
- * Every card: a tonal surface that dips when pressed (settling back critically damped), can warm up
- * to the accent container ([warmth], 0 to 1), and arrives with [appear] (0 to 1, rising 24dp). All
- * three are read at draw time, so they never recompose the card.
+ * Every card: a tonal surface that dips when pressed (settling back critically damped) and can warm up
+ * to the accent container ([warmth], 0 to 1). Both are read at draw time, so they never recompose the card.
  */
 @Composable
-fun PressCard(onClick: (() -> Unit)?, onClickLabel: String?, modifier: Modifier = Modifier, warmth: () -> Float = { 0f }, appear: () -> Float = { 1f }, content: @Composable ColumnScope.() -> Unit) {
+fun PressCard(onClick: (() -> Unit)?, onClickLabel: String?, modifier: Modifier = Modifier, warmth: () -> Float = { 0f }, content: @Composable ColumnScope.() -> Unit) {
   val colors = MaterialTheme.colorScheme
   val interaction = remember { MutableInteractionSource() }
   val press = pressScale(interaction)
@@ -322,9 +291,6 @@ fun PressCard(onClick: (() -> Unit)?, onClickLabel: String?, modifier: Modifier 
     modifier
       .fillMaxWidth()
       .graphicsLayer {
-        val p = appear()
-        alpha = p
-        translationY = (1f - p) * 24.dp.toPx()
         scaleX = press.value
         scaleY = press.value
       }

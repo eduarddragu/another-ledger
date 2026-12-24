@@ -2,11 +2,8 @@
 <resources>
     <color name="window_background">#FF1A1714</color>
     <color name="widget_bg">#FF1A1714</color>
-    <color name="widget_surface">#FF2A2420</color>
     <color name="widget_text">#FFFAF8F5</color>
     <color name="widget_muted">#FFB3A597</color>
     <color name="widget_accent">#FFE8743F</color>
-    <color name="widget_on_accent">#FF1A1714</color>
     <color name="widget_accent_container">#FF422518</color>
-    <color name="widget_hairline">#FF4A3F36</color>
 </resources>

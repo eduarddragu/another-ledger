@@ -42,7 +42,6 @@ import dev.eduarddragu.anotherledger.domain.Money
 import dev.eduarddragu.anotherledger.domain.MonthPoint
 import dev.eduarddragu.anotherledger.theme.Figure
 import dev.eduarddragu.anotherledger.theme.FigureSmall
-import dev.eduarddragu.anotherledger.theme.FigureStrong
 import dev.eduarddragu.anotherledger.theme.NumeralsLarge
 import dev.eduarddragu.anotherledger.theme.faint
 import dev.eduarddragu.anotherledger.ui.components.Chevron
@@ -113,7 +112,7 @@ fun EntryRow(entry: Entry, modifier: Modifier = Modifier, showDate: Boolean = tr
         val tag =
           when {
             entry.review -> "REVIEW"
-            upcoming -> "UPCOMING"
+            upcoming && !compact -> "UPCOMING" // compact rows sit under "Coming up" already
             entry.id.startsWith("rule-") -> "MONTHLY"
             else -> null
           }
@@ -121,7 +120,7 @@ fun EntryRow(entry: Entry, modifier: Modifier = Modifier, showDate: Boolean = tr
           Text(
             tag,
             style = MaterialTheme.typography.labelSmall,
-            color = if (entry.review || upcoming) colors.primary else colors.onSurfaceVariant,
+            color = if (entry.review || tag == "UPCOMING") colors.primary else colors.onSurfaceVariant,
           )
         }
       }
@@ -135,8 +134,7 @@ fun EntryRow(entry: Entry, modifier: Modifier = Modifier, showDate: Boolean = tr
 }
 
 /**
- * A section's card: serif title with optional trailing chevron, big DM Sans lead number with a mono
- * unit on its baseline, readable DM Sans rows paired with aligned Geist Mono amounts, and an optional
+ * A section's card: serif title with a trailing chevron, big DM Sans lead number, readable DM Sans rows paired with aligned Geist Mono amounts, and an optional
  * sans caption.
  */
 @Composable
@@ -144,57 +142,28 @@ fun PotCard(
   title: String,
   rows: List<Pair<String, Long>>,
   caption: AnnotatedString?,
-  onClick: (() -> Unit)?,
+  onClick: () -> Unit,
   modifier: Modifier = Modifier,
-  onClickLabel: String = "Update",
   lead: String? = null,
-  leadUnit: String? = null,
-  leadAccent: Boolean = false,
-  leadUnitAccent: Boolean = leadAccent,
-  emphasise: String? = null,
-  emptyAction: String = "Add",
 ) {
   val colors = MaterialTheme.colorScheme
-  PressCard(onClick, onClickLabel = onClickLabel, modifier = modifier) {
+  PressCard(onClick, onClickLabel = "Update", modifier = modifier) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-      if (lead == null && rows.isEmpty()) Text(emptyAction, style = MaterialTheme.typography.labelLarge, color = colors.primary)
-      else if (onClick != null) Chevron()
+      if (lead == null && rows.isEmpty()) Text("Add", style = MaterialTheme.typography.labelLarge, color = colors.primary)
+      else Chevron()
     }
     if (lead != null) {
-      val color = if (leadAccent) colors.primary else colors.onSurface
-      Row(Modifier.padding(top = 8.dp)) {
-        Text(lead, style = NumeralsLarge, color = color, modifier = Modifier.alignByBaseline().opticalStart(lead, NumeralsLarge))
-        if (leadUnit != null) {
-          Text(
-            leadUnit.uppercase(),
-            style = MaterialTheme.typography.labelMedium,
-            color = if (leadUnitAccent) colors.primary else colors.onSurfaceVariant,
-            modifier = Modifier.alignByBaseline().padding(start = 8.dp),
-          )
-        }
-      }
+      Text(lead, style = NumeralsLarge, color = colors.primary, modifier = Modifier.padding(top = 8.dp).opticalStart(lead, NumeralsLarge))
     }
     rows.forEachIndexed { i, (what, cents) ->
-      val strong = what == emphasise
       Row(
         Modifier.padding(top = if (i == 0) 14.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Text(
-          what,
-          style = MaterialTheme.typography.bodyMedium.let { if (strong) it.copy(fontWeight = FontWeight.Medium) else it },
-          color = if (strong) colors.onSurface else colors.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f),
-        )
-        Text(
-          moneyText(cents),
-          style = if (strong) FigureStrong else Figure,
-          color = if (strong && cents > 0) colors.primary else colors.onSurface,
-        )
+        Text(what, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(moneyText(cents), style = Figure, color = colors.onSurface)
       }
     }
     if (caption != null) Text(caption, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp))
@@ -224,11 +193,11 @@ fun TrendChart(
 
   Column(modifier.fillMaxWidth()) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      val label = "${shortMonthName(activePoint.month)} · ${if (modeSaved) signedMoneyText(activeValue, whole = true) else moneyText(activeValue, whole = true)}"
+      val label = "${shortMonthName(activePoint.month)} · ${if (modeSaved) signedMoneyText(activeValue, whole = true) else moneyText(activeValue, whole = true)} ${if (modeSaved) "saved" else "spent"}"
       Text(label, style = FigureSmall, color = colors.onSurface, modifier = Modifier.weight(1f))
       if (hasPaid) {
         TextAction(
-          text = if (modeSaved) "Spent" else "Saved",
+          text = if (modeSaved) "See spent" else "See saved",
           onClick = { showSaved = !showSaved },
           vertical = 2.dp,
           color = colors.primary,
@@ -320,7 +289,7 @@ fun StackedBar(segments: List<Pair<Float, Color>>, modifier: Modifier = Modifier
   }
 }
 
-/** Formats a price fetch epoch timestamp cleanly ("Sun 13 Dec, 11:29"). */
+/** Formats an epoch timestamp (a price fetch, a safety copy) cleanly ("Sun 13 Dec, 11:29"). */
 fun formatPriceTime(epochSeconds: Long): String =
   Instant.ofEpochSecond(epochSeconds).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("EEE d MMM, HH:mm", Locale.ENGLISH))
 

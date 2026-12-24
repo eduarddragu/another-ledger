@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import dev.eduarddragu.anotherledger.R
 import dev.eduarddragu.anotherledger.domain.Ledger
 import dev.eduarddragu.anotherledger.domain.Money
+import dev.eduarddragu.anotherledger.domain.comparableUntil
 import dev.eduarddragu.anotherledger.domain.summary
 import dev.eduarddragu.anotherledger.domain.trend
 import dev.eduarddragu.anotherledger.domain.versusLastMonth
@@ -51,6 +52,7 @@ fun SpendingScreen(ledger: Ledger, month: YearMonth, onMonth: (YearMonth) -> Uni
   val current = YearMonth.from(today)
   val summary = remember(ledger, month, today) { ledger.summary(month, today) }
   val versus = remember(ledger, month, today) { ledger.versusLastMonth(month, today) }
+  val until = remember(ledger, month, today) { ledger.comparableUntil(month, today) }
   val trend = remember(ledger, month, today) { ledger.trend(month, 6, today) }
   val arrival = rememberArrival(2)
   val colors = MaterialTheme.colorScheme
@@ -77,17 +79,23 @@ fun SpendingScreen(ledger: Ledger, month: YearMonth, onMonth: (YearMonth) -> Uni
           )
         }
         val previous = monthName(month.minusMonths(1))
-        val by = if (month == current) "by this time in $previous" else "in $previous"
+        val by =
+          when {
+            until != null && until < minOf(month.atEndOfMonth(), today) -> "in $previous by day ${until.dayOfMonth}, where the last import stops"
+            month == current -> "by this time in $previous"
+            else -> "in $previous"
+          }
         val versusLine =
           when {
             summary.spent == 0L -> "Nothing spent yet."
+            versus == null -> "Nothing imported for this month yet."
             versus == 0L -> "The same as $by."
             else -> moneyText(versus.absoluteValue, whole = true) + (if (versus < 0) " less than " else " more than ") + "$by."
           }
         Text(
           versusLine,
           style = MaterialTheme.typography.bodyMedium,
-          color = if (versus < 0 && summary.spent > 0) colors.primary else colors.onSurfaceVariant,
+          color = if (versus != null && versus < 0 && summary.spent > 0) colors.primary else colors.onSurfaceVariant,
           modifier = Modifier.padding(top = 8.dp),
         )
         if (summary.upcoming > 0) {

@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.eduarddragu.anotherledger.R
 import dev.eduarddragu.anotherledger.data.Store
 import dev.eduarddragu.anotherledger.domain.Ledger
@@ -41,6 +42,7 @@ import dev.eduarddragu.anotherledger.ui.components.Hairline
 import dev.eduarddragu.anotherledger.ui.components.PressCard
 import dev.eduarddragu.anotherledger.ui.components.Screen
 import dev.eduarddragu.anotherledger.ui.components.ScreenTitle
+import dev.eduarddragu.anotherledger.ui.components.TextAction
 import dev.eduarddragu.anotherledger.ui.components.cardOutline
 import dev.eduarddragu.anotherledger.ui.components.rememberArrival
 import dev.eduarddragu.anotherledger.ui.components.rise
@@ -57,6 +59,7 @@ fun BackupScreen(ledger: Ledger) {
   val snackbar = remember { SnackbarHostState() }
   val importTr = rememberImport()
   var pendingRestore by remember { mutableStateOf<Ledger?>(null) }
+  val previous by Store.previous.collectAsStateWithLifecycle()
   val arrival = rememberArrival(2)
   val colors = MaterialTheme.colorScheme
 
@@ -76,23 +79,27 @@ fun BackupScreen(ledger: Ledger) {
       }
     }
 
+  // Reads a backup off the main thread, then asks before replacing anything.
+  fun restore(read: () -> ByteArray) {
+    scope.launch {
+      val result =
+        withContext(Dispatchers.IO) {
+          runCatching {
+            val bytes = read()
+            require(bytes.size <= Store.MAX_BACKUP_BYTES) { "Backup file is too large." }
+            Store.decodeBackup(bytes.decodeToString())
+          }
+        }
+      result.fold(
+        onSuccess = { pendingRestore = it },
+        onFailure = { snackbar.showSnackbar(it.message ?: "Not a valid ledger backup.", duration = SnackbarDuration.Long) },
+      )
+    }
+  }
+
   val restoreLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-      if (uri == null) return@rememberLauncherForActivityResult
-      scope.launch {
-        val result =
-          withContext(Dispatchers.IO) {
-            runCatching {
-              val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Couldn't open file.")
-              require(bytes.size <= Store.MAX_BACKUP_BYTES) { "Backup file is too large." }
-              Store.decodeBackup(bytes.decodeToString())
-            }
-          }
-        result.fold(
-          onSuccess = { pendingRestore = it },
-          onFailure = { snackbar.showSnackbar(it.message ?: "Not a valid ledger backup.", duration = SnackbarDuration.Long) },
-        )
-      }
+      if (uri != null) restore { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Couldn't open file.") }
     }
 
   Screen(
@@ -149,6 +156,10 @@ fun BackupScreen(ledger: Ledger) {
           style = MaterialTheme.typography.bodySmall,
           color = colors.onSurfaceVariant,
         )
+        previous?.let { copy ->
+          val at = copy.name.filter { it.isDigit() }.toLong() / 1000
+          TextAction("Go back to the copy of ${formatPriceTime(at)}", { restore(copy::readBytes) }, vertical = 10.dp)
+        }
       }
     }
   }
