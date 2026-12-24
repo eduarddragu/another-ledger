@@ -56,31 +56,46 @@ class LedgerWidget : AppWidgetProvider() {
       val monthLabel = month.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH).uppercase()
       val minHeightDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 110) ?: 110
       val compact = minHeightDp in 1..84
+      val minWidthDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)?.takeIf { it > 0 } ?: 320
+      // What fits on the detail line: 80dp go to the paddings and the button, a monospace character at 10sp is 6dp wide.
+      // A figure that doesn't fit is left out whole: cut in half it would read as another amount.
+      var room = ((minWidthDp - 80) / (6 * context.resources.configuration.fontScale)).toInt()
+      fun fits(text: String): Boolean = (text.length <= room).also { if (it) room -= text.length }
+      val unitMonth = compact && minWidthDp >= 240
 
       val views = RemoteViews(context.packageName, R.layout.widget_ledger)
       views.setViewVisibility(R.id.widget_eyebrow_row, if (compact) View.GONE else View.VISIBLE)
       views.setTextViewText(R.id.widget_eyebrow_month, monthLabel)
+      if (compact) {
+        val d = context.resources.displayMetrics.density
+        views.setViewPadding(R.id.widget_root, (16 * d).toInt(), (6 * d).toInt(), (14 * d).toInt(), (6 * d).toInt())
+      }
 
       if (snap.paid) {
         val rate = snap.savingsRate ?: 0
         val positive = rate > 0
         views.setTextViewText(R.id.widget_lead, "$rate%")
         views.setColorStateList(R.id.widget_lead, "setTextColor", if (positive) R.color.widget_accent else R.color.widget_text)
-        views.setTextViewText(R.id.widget_unit, if (compact) "KEPT · $monthLabel" else "KEPT")
+        views.setTextViewText(R.id.widget_unit, if (unitMonth) "KEPT · $monthLabel" else "KEPT")
         views.setColorStateList(R.id.widget_unit, "setTextColor", if (positive) R.color.widget_accent else R.color.widget_muted)
 
         views.setTextViewText(R.id.widget_detail_label, "Left ")
-        views.setTextViewText(R.id.widget_detail_primary, Money.format(snap.left, whole = true))
-        views.setTextViewText(R.id.widget_detail_secondary, " · Spent ${Money.format(snap.summary.spent, whole = true)}")
+        val left = Money.format(snap.left, whole = true)
+        val spent = " · Spent ${Money.format(snap.summary.spent, whole = true)}"
+        room -= "Left $left".length
+        views.setTextViewText(R.id.widget_detail_primary, left)
+        views.setTextViewText(R.id.widget_detail_secondary, if (fits(spent)) spent else "")
       } else {
         views.setTextViewText(R.id.widget_lead, Money.format(snap.summary.spent, whole = true))
         views.setColorStateList(R.id.widget_lead, "setTextColor", R.color.widget_text)
-        views.setTextViewText(R.id.widget_unit, if (compact) "SPENT · $monthLabel" else "SPENT")
+        views.setTextViewText(R.id.widget_unit, if (unitMonth) "SPENT · $monthLabel" else "SPENT")
         views.setColorStateList(R.id.widget_unit, "setTextColor", R.color.widget_muted)
 
         if (snap.worth > 0) {
           views.setTextViewText(R.id.widget_detail_label, "Worth ")
-          views.setTextViewText(R.id.widget_detail_primary, Money.format(snap.worth, whole = true))
+          val worth = Money.format(snap.worth, whole = true)
+          room -= "Worth $worth".length
+          views.setTextViewText(R.id.widget_detail_primary, worth)
           views.setTextViewText(R.id.widget_detail_secondary, "")
         } else {
           views.setTextViewText(R.id.widget_detail_label, "Tap + to add")
@@ -89,10 +104,11 @@ class LedgerWidget : AppWidgetProvider() {
         }
       }
 
-      val showInvested = snap.paid || snap.worth > 0 || snap.summary.invested != 0L
+      val invested = "Invested ${Money.format(snap.summary.invested, whole = true)}"
+      val showInvested = (snap.paid || snap.worth > 0 || snap.summary.invested != 0L) && fits(" · $invested")
       views.setViewVisibility(R.id.widget_invested_sep, if (showInvested) View.VISIBLE else View.GONE)
       views.setViewVisibility(R.id.widget_invested_value, if (showInvested) View.VISIBLE else View.GONE)
-      views.setTextViewText(R.id.widget_invested_value, "Invested ${Money.format(snap.summary.invested, whole = true)}")
+      views.setTextViewText(R.id.widget_invested_value, invested)
 
       val openHome =
         PendingIntent.getActivity(

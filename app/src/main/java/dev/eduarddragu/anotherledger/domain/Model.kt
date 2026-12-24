@@ -74,6 +74,9 @@ data class Rule(
 ) {
   fun runsIn(month: YearMonth) = (retroactive || month >= YearMonth.parse(from)) && (to == null || month <= YearMonth.parse(to))
 
+  /** The month an amount changed on [month]'s screen starts in: the start picked along with it when that's later than this rule's ([picked]), else [month]. */
+  fun changesFrom(picked: YearMonth, month: YearMonth): YearMonth = if (!retroactive && picked > YearMonth.parse(from)) picked else month
+
   fun occurrence(month: YearMonth) =
     Entry("rule-$id-$month", month.atDay(dayOfMonth.coerceAtMost(month.lengthOfMonth())).toString(), cents, category, label)
 }
@@ -141,6 +144,17 @@ data class Ledger(
   val merchantCategories: Map<String, Category> = emptyMap(),
   val nextId: Int = 1,
 ) {
+  /** Throws on what the screens couldn't show (a date that isn't one, an id used twice): once stored, it would crash the app at every start. */
+  fun requireReadable() {
+    (entries.map { it.date } + trades.map { it.date } + balances.map { it.date }).forEach { LocalDate.parse(it) }
+    rules.forEach { r ->
+      YearMonth.parse(r.from)
+      r.to?.let { YearMonth.parse(it) }
+      require(r.dayOfMonth in 1..31)
+    }
+    for (ids in listOf(entries.map { it.id }, rules.map { it.id }, balances.map { it.id })) require(ids.toSet().size == ids.size)
+  }
+
   /** Every entry of [month], with the recurring rules' occurrences, newest first. */
   fun entriesIn(month: YearMonth): List<Entry> {
     val prefix = "$month-"
@@ -157,17 +171,15 @@ data class Ledger(
     val freshEntries =
       new.entries
         .filter { it.id !in known }
+        .distinctBy { it.id } // two rows with one id would crash the list that shows them
         .map { e ->
           val learned = merchantCategories[merchantKey(e.label)]
           if (learned != null && (e.review || e.category == Category.OTHER)) e.copy(category = learned, review = false) else e
         }
-    val freshTrades = new.trades.filter { it.id !in known }
+    val freshTrades = new.trades.filter { it.id !in known }.distinctBy { it.id }
     val next = copy(entries = entries + freshEntries, trades = trades + freshTrades)
     return ImportResult(next, freshEntries.size + freshTrades.size, freshEntries.count { it.review })
   }
-
-  /** Adds the rows not seen before; a row already here keeps whatever was changed on it. Returns how many were new. */
-  fun import(new: TrExport): Pair<Ledger, Int> = importDetailed(new).let { it.ledger to it.added }
 
   /**
    * Remembers [category] for a Trade Republic merchant [originalLabel] and applies it to any other
@@ -195,19 +207,24 @@ data class Ledger(
   /**
    * Edits a rule from [month] on. Changing its name, category, start month or retroactive flag
    * updates it in place (when [applyToPast] is true, amount and day changes rewrite the rule whole
-   * too). Otherwise a new amount or day, when the rule already ran before [month], ends it the month
-   * before and starts a successor, so past months stay as they were.
+   * too). Otherwise a new amount or day, when the rule already ran before it starts (see
+   * [Rule.changesFrom]), ends it the month before and starts a successor, so past months stay as they were.
    */
   fun changeRule(updated: Rule, month: YearMonth, applyToPast: Boolean = false): Ledger {
     val old = rules.first { it.id == updated.id }
-    val renamed = old.copy(label = updated.label, category = updated.category)
+    val oldFrom = YearMonth.parse(old.from)
+    val picked = YearMonth.parse(updated.from)
+    // An end before the new start would leave a rule that never runs and can't be seen.
+    fun endFor(start: YearMonth) = old.to?.takeIf { YearMonth.parse(it) >= start }
+    val start = old.changesFrom(picked, month)
     val moneyChanged = old.cents != updated.cents || old.dayOfMonth != updated.dayOfMonth
-    val ranBefore = old.retroactive || YearMonth.parse(old.from) < month
-    if (applyToPast || !moneyChanged || !ranBefore) {
-      return copy(rules = rules.map { if (it.id == old.id) updated.copy(to = old.to) else it })
+    val ranBefore = old.retroactive || oldFrom < start
+    if (applyToPast || !moneyChanged || !ranBefore || old.retroactive != updated.retroactive) {
+      return copy(rules = rules.map { if (it.id == old.id) updated.copy(to = endFor(picked)) else it })
     }
-    val ended = renamed.copy(to = month.minusMonths(1).toString())
-    val successor = updated.copy(from = month.toString(), to = old.to, retroactive = false)
+    val lastOld = start.minusMonths(1)
+    val ended = old.copy(label = updated.label, category = updated.category, from = minOf(oldFrom, picked).toString(), to = (old.to?.let { minOf(YearMonth.parse(it), lastOld) } ?: lastOld).toString())
+    val successor = updated.copy(from = start.toString(), to = endFor(start), retroactive = false)
     return copy(rules = rules.map { if (it.id == old.id) ended else it }).addRule(successor)
   }
 

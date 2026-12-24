@@ -27,8 +27,6 @@ fun Ledger.holdings(): List<Holding> {
   return held.filter { it.value.first > 1e-6 }.map { (isin, v) -> Holding(isin, names[isin] ?: isin, v.first, Math.round(v.second)) }.sortedByDescending { it.cents }
 }
 
-fun Ledger.investedAtCost(): Long = holdings().sumOf { it.cents }
-
 /** What [h] is worth at its last price, or null without one. */
 fun Ledger.value(h: Holding): Long? = prices[h.isin]?.let { Math.round(h.shares * it.cents) }
 
@@ -62,21 +60,6 @@ fun List<Slice>.mostOff(): Slice? = filter { it.points != null }.maxByOrNull { k
 /** Everything put aside: investments at their last price (at cost without one), then the latest pension and emergency fund values. */
 fun Ledger.worth(): Long = investedNow() + latest(Pot.PENSION).sumOf { it.cents } + latest(Pot.EMERGENCY).sumOf { it.cents }
 
-/** Income minus spending, what's still to come this month included: what [month] adds to the pile (investing is saving, so it isn't taken off). */
-fun Ledger.saved(month: YearMonth): Long = summary(month).let { it.income - it.spent - it.upcoming }
-
-/**
- * Whether [month] has pay entered by hand (a monthly income rule, or a one-off): interest and dividends
- * from Trade Republic are income too, but a few cents of them would make every month look paid.
- */
-fun Ledger.paid(month: YearMonth): Boolean = entriesIn(month).any { it.category == Category.INCOME && it.source == Source.MANUAL && it.cents > 0 }
-
-/** Saved as a share of income, 0 to 100 (negative when spending passed income); null with no income. */
-fun Ledger.savingsRate(month: YearMonth): Int? {
-  val income = summary(month).income
-  return if (!paid(month) || income <= 0) null else Math.round(saved(month) * 100.0 / income).toInt()
-}
-
 /**
  * The monthly pace towards the goal: the average saved over the last three whole months before [month]
  * that have pay, or, with no pay entered, the average invested. Null when there's nothing to go
@@ -84,9 +67,9 @@ fun Ledger.savingsRate(month: YearMonth): Int? {
  */
 fun Ledger.pace(month: YearMonth): Long? {
   val earliest = earliestTrackedMonth() ?: return null
-  val past = (1..12L).map { month.minusMonths(it) }.filter { it >= earliest }
-  val withIncome = past.filter { paid(it) }.take(3)
-  val values = if (withIncome.isNotEmpty()) withIncome.map { saved(it) } else past.map { summary(it).invested }.filter { it != 0L }.take(3)
+  val past = (1..12L).asSequence().map { month.minusMonths(it) }.filter { it >= earliest }.map { summary(it) }
+  val withIncome = past.filter { it.paid }.take(3).toList()
+  val values = if (withIncome.isNotEmpty()) withIncome.map { it.saved } else past.map { it.invested }.filter { it != 0L }.take(3).toList()
   if (values.isEmpty()) return null
   return (values.sum() / values.size).takeIf { it > 0 }
 }
@@ -103,5 +86,5 @@ fun Ledger.monthsToGoal(month: YearMonth): Int? {
 /** Whole months in a row, back from the one before [month], that saved something. Only months with pay count. */
 fun Ledger.savingStreak(month: YearMonth): Int {
   val earliest = earliestTrackedMonth() ?: return 0
-  return generateSequence(month.minusMonths(1)) { it.minusMonths(1) }.take(120).takeWhile { it >= earliest && paid(it) && saved(it) > 0 }.count()
+  return generateSequence(month.minusMonths(1)) { it.minusMonths(1) }.takeWhile { it >= earliest }.map { summary(it) }.takeWhile { it.paid && it.saved > 0 }.count()
 }

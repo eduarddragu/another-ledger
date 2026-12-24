@@ -21,6 +21,8 @@ import kotlinx.coroutines.withContext
 data class PriceSyncState(
   val updating: Boolean = false,
   val missing: List<String> = emptyList(),
+  /** The last run got no price at all: no network, or Yahoo turned it away. */
+  val failed: Boolean = false,
 )
 
 /**
@@ -36,10 +38,13 @@ object Prices {
   /** Prices older than this are fetched again when a screen asks for fresh ones. */
   const val STALE_SECONDS = 30 * 60L
 
-  /** True when a position has no price, or its price is older than [STALE_SECONDS]. */
+  /** When a position was last asked for in vain: without it, one that Yahoo doesn't know would refetch everything at every visit to Home. */
+  private val tried = ConcurrentHashMap<String, Long>()
+
+  /** True when a position's price, or the last vain attempt at it, is older than [STALE_SECONDS]. */
   fun stale(now: Long = System.currentTimeMillis() / 1000): Boolean {
     val l = Store.ledger.value
-    return l.holdings().any { h -> l.prices[h.isin]?.let { now - it.at > STALE_SECONDS } ?: true }
+    return l.holdings().any { h -> now - maxOf(l.prices[h.isin]?.at ?: 0, tried[h.isin] ?: 0) > STALE_SECONDS }
   }
 
   /**
@@ -87,12 +92,14 @@ object Prices {
               }.awaitAll().filterNotNull()
             }
 
+          // Nothing at all means no network: the next visit tries again.
+          if (quotes.isNotEmpty()) holdings.filter { !quotes.containsKey(it.isin) }.forEach { tried[it.isin] = now }
           Store.update { current ->
             // Existing/manual tickers always win over auto-discovered ones; skip quotes for symbols edited in-flight.
             val freshQuotes = quotes.filterKeys { isin -> current.tickers[isin] == ledger.tickers[isin] }
             current.copy(tickers = foundTickers + current.tickers, prices = current.prices + freshQuotes)
           }
-          sync.value = PriceSyncState(updating = false, missing = missing)
+          sync.value = PriceSyncState(updating = false, missing = missing, failed = quotes.isEmpty() && holdings.isNotEmpty())
           missing
         }
       } catch (e: Exception) {

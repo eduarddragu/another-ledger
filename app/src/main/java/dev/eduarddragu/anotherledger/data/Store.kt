@@ -26,6 +26,13 @@ object Store {
   private val state = MutableStateFlow(Ledger())
   val ledger: StateFlow<Ledger> = state
 
+  private val previousState = MutableStateFlow<File?>(null)
+  /** The newest copy kept by [replace], to go back to. */
+  val previous: StateFlow<File?> = previousState
+
+  /** Whether an unreadable ledger.json was set aside and nothing has replaced it yet: the app must not pass for a new one. */
+  fun lost(): Boolean = state.value == Ledger() && dir.list().orEmpty().any { it.startsWith("ledger.broken-") }
+
   /** Optional hook called whenever the ledger changes (used to refresh the home screen widget). */
   @Volatile
   var onChanged: (() -> Unit)? = null
@@ -35,13 +42,14 @@ object Store {
     dir = context.filesDir
     val path = File(dir, "ledger.json")
     file = AtomicFile(path)
+    previousState.value = safetyCopies().firstOrNull()
     if (!path.exists()) return
     state.value =
       runCatching { json.decodeFromString(Ledger.serializer(), file.readFully().decodeToString()) }
         .getOrElse { error ->
-          // Keep the unreadable file instead of overwriting it with the next save.
+          // Set the unreadable file aside (moved, or every start would copy it again) instead of overwriting it with the next save.
           Log.e("Store", "ledger.json unreadable, starting empty", error)
-          runCatching { path.copyTo(File(dir, "ledger.broken-${System.currentTimeMillis()}.json")) }.onFailure { Log.e("Store", "couldn't keep the unreadable file", it) }
+          if (!path.renameTo(File(dir, "ledger.broken-${System.currentTimeMillis()}.json"))) Log.e("Store", "couldn't keep the unreadable file")
           Ledger()
         }
   }
@@ -65,7 +73,8 @@ object Store {
   /** Parses and validates a JSON backup file before restoring. */
   fun decodeBackup(text: String): Ledger {
     require(text.length <= MAX_BACKUP_BYTES) { "Backup file is too large." }
-    return json.decodeFromString(Ledger.serializer(), text)
+    return runCatching { json.decodeFromString(Ledger.serializer(), text).also { it.requireReadable() } }
+      .getOrElse { throw IllegalArgumentException("Not a readable ledger backup.", it) }
   }
 
   /**
@@ -80,18 +89,21 @@ object Store {
         old
       }
     writer.launch {
-      runCatching {
+      // An empty ledger isn't worth going back to, and its copy would hide the one that is.
+      if (previous != Ledger()) runCatching {
         val safety = File(dir, "before-restore-${System.currentTimeMillis()}.json")
         safety.writeText(json.encodeToString(Ledger.serializer(), previous))
-        dir.listFiles { _, name -> name.startsWith("before-restore-") && name.endsWith(".json") }
-          ?.sortedByDescending { it.name }
-          ?.drop(5)
-          ?.forEach { it.delete() }
+        previousState.value = safety
+        safetyCopies().drop(5).forEach { it.delete() }
       }.onFailure { Log.w("Store", "couldn't keep safety copy before restore", it) }
       write(restored)
     }
     onChanged?.invoke()
   }
+
+  /** The copies kept by [replace], newest first. */
+  private fun safetyCopies(): List<File> =
+    dir.listFiles { _, name -> name.startsWith("before-restore-") && name.endsWith(".json") }.orEmpty().sortedByDescending { it.name }
 
   private fun write(snapshot: Ledger) {
     val out = file.startWrite()

@@ -29,7 +29,7 @@ Light and dark, both native. The light ones are here.
 
 ## What it does
 
-**Everything on Home.** Net worth and goal progress sit at the top, followed by This month (% kept, versus last month, stacked cashflow bar, top categories, upcoming bills, recent entries and a collapsible 6-month trend), Investments (live value, P&L, allocation bar, per-holding target drift and inline price refresh) and Pots (pension and emergency fund with direct one-tap updates). An eye toggle at the top masks every euro figure for discreet viewing.
+**Everything on Home.** Net worth and goal progress sit at the top, followed by This month (% kept, versus the same imported days of last month, stacked cashflow bar, top categories, upcoming bills, recent entries and a collapsible 6-month trend), Investments (live value, P&L, allocation bar, per-holding target drift and inline price refresh) and Pots (pension and emergency fund with direct one-tap updates). An eye toggle at the top masks every euro figure for discreet viewing.
 
 **Direct Trade Republic CSV import.** Share the CSV export straight from Trade Republic via Android's Share sheet (`Import to Ledger`), or pick it from Import & Backup. Cash rows become entries, buys/sells/rewards become trades, savebacks and non-EUR rows are skipped, and re-imports keep manual edits. Whenever you categorise an unknown merchant, the app remembers it and auto-categorises future imports from the same merchant.
 
@@ -37,14 +37,14 @@ Light and dark, both native. The light ones are here.
 
 **Investments against targets.** Live quotes come from Yahoo Finance (resolved by ISIN or manual symbol, converted to EUR when needed). Set a target share per position and see how many points over or under each holding sits, and roughly how much to add or trim.
 
-**Home screen widget and JSON backup.** A day/night home screen widget shows this month's kept %, left, spent and invested figures with a one-tap `+` shortcut. Manual JSON export and restore live in Import & Backup, keeping a local safety snapshot before any restore.
+**Home screen widget and JSON backup.** A day/night home screen widget shows this month's kept %, left, spent and invested figures with a one-tap `+` shortcut. Manual JSON export and restore live in Import & Backup, keeping a local safety snapshot before any restore, one tap away if you want it back.
 
 ## Under the hood
 
 - Kotlin, Jetpack Compose and Material 3, in the palette and type of [eduarddragu.dev](https://eduarddragu.dev): Cormorant Garamond, DM Sans and Geist Mono (used for labels and aligned tabular figures), bundled under the SIL Open Font License (`app/src/main/assets/licenses/`).
 - Money is `Long` euro cents everywhere, parsed from text with `BigDecimal`, never through a `Double`.
 - One JSON file (`files/ledger.json`) written atomically on a serialized IO thread. No database, no DI framework.
-- Single-pass `DashboardSnapshot` computes all Home metrics in one sweep over the ledger.
+- One `DashboardSnapshot` feeds Home and the widget, put together from the same functions the other screens use.
 - Core logic (Trade Republic CSV parsing, recurring rules, average-cost holdings, Yahoo quote parsing, allocation drift, dashboard snapshot) is pure Kotlin with JVM unit tests.
 
 ```

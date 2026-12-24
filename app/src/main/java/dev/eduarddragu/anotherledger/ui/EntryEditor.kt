@@ -18,17 +18,22 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -43,6 +48,7 @@ import dev.eduarddragu.anotherledger.domain.Ledger
 import dev.eduarddragu.anotherledger.domain.Money
 import dev.eduarddragu.anotherledger.domain.Rule
 import dev.eduarddragu.anotherledger.domain.Source
+import dev.eduarddragu.anotherledger.theme.Motion
 import dev.eduarddragu.anotherledger.ui.components.ConfirmDelete
 import dev.eduarddragu.anotherledger.ui.components.ConfirmDiscard
 import dev.eduarddragu.anotherledger.ui.components.Field
@@ -59,6 +65,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.absoluteValue
+import kotlinx.coroutines.delay
 
 /**
  * One entry, new or existing, or a monthly rule ([ruleId]). A Trade Republic row keeps its amount and
@@ -102,10 +109,23 @@ fun EntryEditor(
   var confirmDiscard by rememberSaveable { mutableStateOf(false) }
   var saved by rememberSaveable { mutableStateOf(false) }
 
+  // A new entry starts from its amount, with the keyboard up once the screen has slid in.
+  val amountFocus = remember { FocusRequester() }
+  var askedForAmount by rememberSaveable { mutableStateOf(entry != null || rule != null) }
+  LaunchedEffect(Unit) {
+    if (askedForAmount) return@LaunchedEffect
+    delay(Motion.ENTRANCE.toLong())
+    askedForAmount = true
+    amountFocus.requestFocus()
+  }
+
   val cents = Money.parse(amount)?.let { if (incoming) it else -it }
   val valid = cents != null && cents != 0L
   val day = LocalDate.parse(date)
-  val ruleRanBefore = rule != null && (rule.retroactive || YearMonth.parse(rule.from) < month)
+  // Where a new amount starts: the month on screen, or a later start picked with it. Before that the old amount stays.
+  val changesFrom = rule?.changesFrom(YearMonth.from(day), month) ?: month
+  val startMoved = rule != null && !rule.retroactive && !retroactive && YearMonth.from(day) > YearMonth.parse(rule.from)
+  val ruleRanBefore = rule != null && (rule.retroactive || YearMonth.parse(rule.from) < changesFrom)
   val ruleMoneyChanged = rule != null && cents != null && (rule.cents != cents || rule.dayOfMonth != day.dayOfMonth)
   val dirty =
     label != (entry?.label ?: rule?.label ?: "") ||
@@ -123,20 +143,16 @@ fun EntryEditor(
     Store.update { l ->
       when {
         rule != null -> {
-          // Preserve rule.from when retroactive or when splitting a rule forward so past months are never wiped accidentally.
-          val splitting = ruleRanBefore && ruleMoneyChanged && !applyToPast
-          val nextFrom = if (retroactive || splitting) rule.from else chosenMonth.toString()
           val updated =
             rule.copy(
               label = label.trim(),
               cents = cents,
               category = category,
               dayOfMonth = day.dayOfMonth,
-              from = nextFrom,
+              from = if (retroactive) rule.from else chosenMonth.toString(),
               retroactive = retroactive,
             )
-          val scopeChanged = updated.from != rule.from || updated.retroactive != rule.retroactive
-          l.changeRule(updated, month, applyToPast = applyToPast || scopeChanged)
+          l.changeRule(updated, month, applyToPast = applyToPast && !startMoved)
         }
         monthly ->
           l.addRule(
@@ -175,7 +191,7 @@ fun EntryEditor(
           entry != null -> "Entry"
           else -> "New entry"
         },
-        title = if (entry == null && rule == null) "What did it cost?" else label.ifEmpty { category.label },
+        title = if (entry == null && rule == null) (if (incoming) "What came in?" else "What did it cost?") else label.ifEmpty { category.label },
         modifier = Modifier.padding(bottom = 24.dp),
       )
     }
@@ -190,7 +206,7 @@ fun EntryEditor(
             if (isIncoming && category == Category.GROCERIES) category = Category.INCOME
             else if (!isIncoming && category == Category.INCOME) category = Category.GROCERIES
           }
-          Field(amount, { amount = it }, "Amount", Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), suffix = { Text("€") })
+          Field(amount, { amount = it }, "Amount", Modifier.fillMaxWidth().focusRequester(amountFocus), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), suffix = { Text("€") })
           if (entry == null && rule == null) {
             Halves("Once", "Every month", second = monthly) { monthly = it }
           }
@@ -210,7 +226,9 @@ fun EntryEditor(
               checked = retroactive,
               onCheckedChange = { retroactive = it },
             )
-            if (ruleRanBefore && ruleMoneyChanged) {
+            if (startMoved && ruleMoneyChanged) {
+              Text("Until ${monthName(changesFrom.minusMonths(1))} it stays at ${moneyText(rule!!.cents.absoluteValue)}, on the ${ordinal(rule.dayOfMonth)}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else if (ruleRanBefore && ruleMoneyChanged) {
               Halves("From ${shortMonthName(month)} on", "Update past too", second = applyToPast) { applyToPast = it }
             }
           }
@@ -276,7 +294,8 @@ private fun RetroactiveToggle(checked: Boolean, onCheckedChange: (Boolean) -> Un
       Text("Include past months", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = colors.onSurface)
       Text("Show this recurring entry retroactively in earlier months too.", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     }
-    Switch(checked = checked, onCheckedChange = onCheckedChange)
+    // Material's off thumb is the outline colour, which in the dark is also the track's: it vanished.
+    Switch(checked = checked, onCheckedChange = onCheckedChange, colors = SwitchDefaults.colors(uncheckedThumbColor = colors.onSurfaceVariant, uncheckedBorderColor = colors.onSurfaceVariant))
   }
 }
 

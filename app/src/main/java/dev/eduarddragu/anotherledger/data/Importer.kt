@@ -57,7 +57,7 @@ object Importer {
         val rev = if (review > 0) " $review to review." else ""
         val msg =
           if (added == 0) "Nothing new in this file.$skipped"
-          else "$added new rows imported.$rev$skipped"
+          else "$added new ${if (added == 1) "row" else "rows"} imported.$rev$skipped"
         post(msg, review)
       }.getOrElse { post(it.message ?: "Couldn't read this file.", 0) }
     }

@@ -63,17 +63,17 @@ class DomainTest {
   @Test
   fun importKeepsWhatWasChanged() {
     val tr = TradeRepublic.parse(export)
-    val (first, n) = Ledger().import(tr)
+    val (first, n) = Ledger().importDetailed(tr)
     assertEquals(tr.entries.size + tr.trades.size, n)
     val edited = first.save(first.entries.first { it.id == "tr-a2" }.copy(category = Category.SHOPPING, review = false))
-    val (second, again) = edited.import(tr)
+    val (second, again) = edited.importDetailed(tr)
     assertEquals(0, again)
     assertEquals(Category.SHOPPING, second.entries.first { it.id == "tr-a2" }.category)
   }
 
   @Test
   fun summarisesAMonth() {
-    val (ledger, _) = Ledger().import(TradeRepublic.parse(export))
+    val (ledger, _) = Ledger().importDetailed(TradeRepublic.parse(export))
     val withRefund = ledger.save(Entry("", "2026-11-20", 1000, Category.GROCERIES, "Refund"))
     val s = withRefund.summary(YearMonth.of(2026, 11))
     // 42.18 groceries - 10.00 refund + 9.99 other + 5.00 fee + 0.40 tax - 1.20 tax back; transfers and income don't count.
@@ -93,6 +93,41 @@ class DomainTest {
         .save(Entry("", "2026-11-06", -3000, Category.DINING, "c"))
     assertEquals(2000L, l.versusLastMonth(YearMonth.of(2026, 11), LocalDate.of(2026, 11, 10)))
     assertEquals(-7000L, l.versusLastMonth(YearMonth.of(2026, 11), LocalDate.of(2026, 12, 1)))
+  }
+
+  @Test
+  fun comparesOnlyTheDaysImported() {
+    val dec = YearMonth.of(2026, 12)
+    val today = LocalDate.of(2026, 12, 24)
+    fun row(id: String, date: String, cents: Long) = Entry(id, date, cents, Category.DINING, id, Source.TRADE_REPUBLIC)
+    val l = Ledger(entries = listOf(row("a", "2026-11-05", -1000), row("b", "2026-11-20", -9000), row("c", "2026-12-12", -3000)))
+    // Imported up to the 12th: 30 against the 10 of 1 to 12 November, not against the 100 up to the 24th.
+    assertEquals(LocalDate.of(2026, 12, 12), l.comparableUntil(dec, today))
+    assertEquals(2000L, l.versusLastMonth(dec, today))
+    // A month the imports haven't reached can't be told, a whole one is compared whole.
+    assertNull(l.versusLastMonth(YearMonth.of(2027, 1), LocalDate.of(2027, 1, 5)))
+    assertEquals(10000L, l.versusLastMonth(YearMonth.of(2026, 11), today))
+  }
+
+  @Test
+  fun aNewAmountStartsInTheMonthPickedWithIt() {
+    val l = Ledger().addRule(Rule(0, "Rent", -80_000, Category.HOUSING, 1, "2026-01"))
+    val rent = l.rules.single()
+    val dec = YearMonth.of(2026, 12)
+    fun Ledger.at(y: Int, m: Int) = entriesIn(YearMonth.of(y, m)).map { it.cents }
+    val later = l.changeRule(rent.copy(cents = -90_000, from = "2027-03"), dec)
+    assertEquals(listOf(-80_000L), later.at(2026, 1))
+    assertEquals(listOf(-80_000L), later.at(2027, 2))
+    assertEquals(listOf(-90_000L), later.at(2027, 3))
+    // Picked earlier: the old amount reaches back, the new one starts on the month on screen.
+    val earlier = l.changeRule(rent.copy(cents = -90_000, from = "2025-10"), dec)
+    assertEquals(listOf(-80_000L), earlier.at(2025, 10))
+    assertEquals(listOf(-90_000L), earlier.at(2026, 12))
+    // A start past the rule's end drops that end, or the rule would never run again.
+    val stopped = l.stopRule(rent.id, dec)
+    val moved = stopped.changeRule(stopped.rules.single().copy(cents = -90_000, from = "2027-03"), dec)
+    assertTrue(moved.at(2027, 1).isEmpty())
+    assertEquals(listOf(-90_000L), moved.at(2027, 4))
   }
 
   @Test
@@ -145,11 +180,11 @@ class DomainTest {
     l = l.copy(trades = listOf(Trade("t1", "2026-10-02", TradeKind.BUY, "X", "X", 1.0, 100_000), Trade("t2", "2026-10-09", TradeKind.SELL, "X", "X", 0.5, 40_000)))
     for (m in listOf("2026-09", "2026-10", "2026-11")) l = l.save(Entry("", "$m-10", -150_000, Category.HOUSING, "Rent"))
     // Half the shares sold: half the cost goes, whatever the sale fetched.
-    assertEquals(50_000L, l.investedAtCost())
+    assertEquals(50_000L, l.holdings().sumOf { it.cents })
     assertEquals(listOf(Holding("X", "X", 0.5, 50_000)), l.holdings())
     assertEquals(350_000L, l.worth())
-    assertEquals(50_000L, l.saved(YearMonth.of(2026, 11)))
-    assertEquals(25, l.savingsRate(YearMonth.of(2026, 11)))
+    assertEquals(50_000L, l.summary(YearMonth.of(2026, 11)).saved)
+    assertEquals(25, l.summary(YearMonth.of(2026, 11)).savingsRate)
     assertEquals(50_000L, l.pace(YearMonth.of(2026, 12)))
     // 650,000 missing at 50,000 a month: 13 months.
     assertEquals(13, l.monthsToGoal(YearMonth.of(2026, 12)))
@@ -159,7 +194,7 @@ class DomainTest {
     assertEquals(0, l.copy(goal = Goal("Small", 1)).monthsToGoal(YearMonth.of(2026, 12)))
     // Interest alone isn't pay: no rate, and the pace falls back to what was invested.
     val interestOnly = Ledger(trades = l.trades).save(Entry("tr-i", "2026-11-01", 45, Category.INCOME, "Interest", Source.TRADE_REPUBLIC)).save(Entry("", "2026-11-03", -5000, Category.DINING, "x"))
-    assertNull(interestOnly.savingsRate(YearMonth.of(2026, 11)))
+    assertNull(interestOnly.summary(YearMonth.of(2026, 11)).savingsRate)
     assertEquals(60_000L, interestOnly.pace(YearMonth.of(2026, 12)))
   }
 
@@ -221,6 +256,8 @@ class DomainTest {
     assertEquals("€0.00", Money.signed(0, Locale.UK))
     assertEquals("80%", Money.sharePercent(0.8, Locale.UK))
     assertEquals("1.5%", Money.sharePercent(0.015, Locale.UK))
+    assertEquals("<0.1%", Money.sharePercent(0.0001, Locale.UK))
+    assertEquals("0%", Money.sharePercent(0.0, Locale.UK))
     assertEquals("33.3%", Money.targetPercent(33.3, Locale.UK))
     assertEquals("99.6%", Money.targetPercent(99.6, Locale.UK))
     assertEquals("90%", Money.targetPercent(90.0, Locale.UK))
@@ -247,7 +284,7 @@ class DomainTest {
   }
 
   @Test
-  fun dashboardMatchesIndividualQueries() {
+  fun dashboardForHome() {
     val today = LocalDate.of(2026, 12, 12)
     val month = YearMonth.of(2026, 12)
     val l =
@@ -269,16 +306,20 @@ class DomainTest {
         .addBalance(Balance(0, Pot.EMERGENCY, "Bank B", "2026-12-01", 300_000))
 
     val snap = l.dashboard(month, today)
-    assertEquals(l.summary(month, today), snap.summary)
-    assertEquals(l.worth(), snap.worth)
-    assertEquals(l.versusLastMonth(month, today), snap.versusLastMonth)
-    assertEquals(l.paid(month), snap.paid)
-    assertEquals(l.saved(month), snap.saved)
-    assertEquals(l.savingsRate(month), snap.savingsRate)
-    assertEquals(l.pace(month), snap.pace)
-    assertEquals(l.monthsToGoal(month), snap.monthsToGoal)
-    assertEquals(l.savingStreak(month), snap.savingStreak)
-    assertEquals(l.emergencyMonths(month), snap.emergencyMonths)
+    // Worked out by hand. Worth: X 2 x 500 + Y at cost 200 + pension 2,500 + emergency 3,000.
+    assertEquals(120_000L + 250_000 + 300_000, snap.worth)
+    assertEquals(51_500L - 40_000, snap.versusLastMonth)
+    assertTrue(snap.paid)
+    // Pay 3,000, spent 515, rent still to come 1,000, nothing invested in December: 1,485 left, 49.5% kept.
+    assertEquals(148_500L, snap.left)
+    assertEquals(50, snap.savingsRate)
+    // November kept 1,600, October 2,000 (September comes with the rules: 2,000 too), so 1,866.66 a month.
+    assertEquals(186_666L, snap.pace)
+    assertEquals(2, snap.monthsToGoal)
+    assertEquals(3, snap.savingStreak)
+    // 3,000 against an average of (1,400 + 1,000 + 1,000) / 3.
+    assertEquals(2.6, snap.emergencyMonths!!, 0.0)
+    assertEquals(LocalDate.of(2026, 12, 6), snap.importedUpTo)
     assertEquals(1, snap.toReviewCount)
     assertEquals(1, snap.upcomingEntries.size)
     assertEquals("Rent", snap.upcomingEntries.single().label)
@@ -360,6 +401,34 @@ class DomainTest {
     assertEquals(1549L, snap.trend[4].spent)
     assertEquals(600L, snap.trend[5].spent)
     assertEquals(r2.ledger.trend(month, 6, today), snap.trend)
+  }
+
+  @Test
+  fun refusesABackupTheScreensCouldNotShow() {
+    val good = Ledger().save(Entry("", "2026-11-05", -100, Category.DINING, "a")).addRule(Rule(0, "Rent", -80_000, Category.HOUSING, 31, "2026-01"))
+    good.requireReadable()
+    val entry = good.entries.single()
+    val rule = good.rules.single()
+    for (bad in listOf(
+      good.copy(entries = listOf(entry.copy(date = "5/11/2026"))),
+      good.copy(entries = listOf(entry, entry)),
+      good.copy(rules = listOf(rule.copy(from = "January"))),
+      good.copy(rules = listOf(rule.copy(dayOfMonth = 0))),
+    )) assertTrue(runCatching { bad.requireReadable() }.isFailure)
+  }
+
+  @Test
+  fun importSaysWhatItLeftOutAndTakesAnIdOnce() {
+    val csv =
+      """
+      date,category,type,symbol,name,shares,price,amount,fee,tax,currency,mcc_code,counterparty_name,description,transaction_id
+      2026-11-04,CASH,CARD_TRANSACTION,,,,,-9.99,,,EUR,5411,"Shop",,d1
+      2026-11-04,CASH,CARD_TRANSACTION,,,,,-9.99,,,EUR,5411,"Shop",,d1
+      2026-11-05,CORPORATE_ACTION,SPLIT,IE00B4L5Y983,Core MSCI World,10,,,,,EUR,,,,d2
+      """.trimIndent()
+    val tr = TradeRepublic.parse(csv)
+    assertEquals(1, tr.skipped)
+    assertEquals(1, Ledger().importDetailed(tr).added)
   }
 
   @Test

@@ -41,10 +41,11 @@ object Money {
   // currency formats disagree, and shares should read like the amounts beside them.
   fun shares(value: Double, locale: Locale = Locale.getDefault()): String = DecimalFormat("#,##0.####", symbols(locale)).format(value)
 
-  /** A share (0 to 1) as a percentage: one decimal under 10 when it has one ("1.5%", "3%"), whole above ("80%"). */
+  /** A share (0 to 1) as a percentage: one decimal under 10 when it has one ("1.5%", "3%", "<0.1%"), whole above ("80%"). */
   fun sharePercent(share: Double, locale: Locale = Locale.getDefault()): String {
     val p = share * 100.0
     val tenth = Math.round(p * 10.0) / 10.0
+    if (p > 0 && tenth == 0.0) return "<" + sharePercent(0.001, locale)
     return if (p.absoluteValue < 10.0 && tenth % 1.0 != 0.0) DecimalFormat("0.0", symbols(locale)).format(tenth) + "%" else "${p.roundToInt()}%"
   }
 

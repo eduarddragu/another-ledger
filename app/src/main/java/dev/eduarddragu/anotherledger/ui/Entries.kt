@@ -112,7 +112,8 @@ fun EntriesScreen(
       }
       val source =
         if (searchAll) {
-          val ruleRows = ledger.rules.map { it.occurrence(month) }
+          // Only the rules running this month: editing an ended one from here would bring it back.
+          val ruleRows = ledger.rules.filter { it.runsIn(month) }.map { it.occurrence(month) }
           (ledger.entries + ruleRows).sortedWith(compareByDescending<Entry> { it.date }.thenBy { it.label })
         } else allInMonth
       when (filter) {
