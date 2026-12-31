@@ -12,7 +12,7 @@
 
 Most finance apps either want a bank login or bury the numbers three taps deep behind charts you never asked for. This one lives in a single JSON file on the phone, reads Trade Republic's CSV export straight from Android's Share sheet, and puts the whole picture on Home without needing to drill down case by case.
 
-> Built for one Pixel, installed as a sideloaded APK. Sibling of [(Another) Habit Tracker](https://github.com/eduarddragu/another-habit-tracker) and [(Another) Reminder App](https://github.com/eduarddragu/another-reminder-app), same palette, same type.
+> Built for one Pixel, installed as a sideloaded APK. Sibling of [(Another) Habit Tracker](https://github.com/eduarddragu/another-habit-tracker), [(Another) Reminder App](https://github.com/eduarddragu/another-reminder-app) and [(Another) Launcher](https://github.com/eduarddragu/another-launcher), same palette.
 
 ## Screens
 
